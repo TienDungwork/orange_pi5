@@ -1,0 +1,32 @@
+# Qualcomm SDK / proprietary
+sdk/
+
+# Python / venv
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+VLM/vllm-qaic-aot/
+VLM/vllm-qaic-env/
+VLM/QWEN3B/.venv/
+VLM/QWEN3B/.dnsfix/
+
+# Model / compile caches (rất lớn)
+VLM/hf-cache/
+VLM/qeff-cache/
+VLM/vllm-config/
+**/.cache/
+
+# Runtime data
+VLM/logs/
+VLM/QWEN3B/uploads/
+VLM/QWEN3B/outputs/
+VLM/*.log
+VLM/dbg.log
+VLM/time-passes.log
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/

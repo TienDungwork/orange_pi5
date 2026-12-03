@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+jinja2
+python-multipart
+transformers>=4.45.0
+torch
+Pillow
+opencv-python
+numpy
+accelerate
+tqdm

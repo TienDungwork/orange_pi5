@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Qwen2-VL-2B Vision Local</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+  </head>
+  <body>
+    <aside id="qaicUtil" class="qaic-util" aria-live="polite" title="Qualcomm Cloud AI util">
+      <div class="qaic-util-title">QAIC</div>
+      <div class="qaic-util-row">
+        <span>NSP</span>
+        <strong id="qaicNsp">—</strong>
+      </div>
+      <div class="qaic-bar"><i id="qaicNspBar"></i></div>
+      <div class="qaic-util-row">
+        <span>DRAM</span>
+        <strong id="qaicDram">—</strong>
+      </div>
+      <div class="qaic-bar"><i id="qaicDramBar"></i></div>
+    </aside>
+
+    <main class="container">
+      <header class="header">
+        <div>
+          <h1>Qwen2-VL-2B Vision Local</h1>
+          <p>Visual QA + Grounding bằng ngôn ngữ tự nhiên tiếng Việt</p>
+        </div>
+        <button id="themeToggle" class="ghost-btn" type="button">Chuyển giao diện</button>
+      </header>
+
+      <section class="panel upload-panel">
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="imageInput" accept="image/*" hidden />
+          <div>
+            <p>Kéo thả ảnh vào đây hoặc bấm để chọn ảnh</p>
+            <small>Hỗ trợ một ảnh mỗi lượt hỏi</small>
+          </div>
+        </label>
+        <div class="preview-wrap">
+          <img id="imagePreview" alt="Preview ảnh" />
+          <p id="previewHint">Chưa có ảnh được chọn</p>
+        </div>
+      </section>
+
+      <section class="panel chat-panel">
+        <div id="chatHistory" class="chat-history"></div>
+
+        <form id="chatForm" class="chat-form">
+          <fieldset class="mode-fieldset">
+            <legend>Chế độ</legend>
+            <div class="mode-row" role="radiogroup" aria-label="Chế độ xử lý">
+              <label class="mode-option">
+                <input type="radio" name="task_mode" value="qa" checked />
+                <span>Hỏi đáp ảnh</span>
+              </label>
+              <label class="mode-option">
+                <input type="radio" name="task_mode" value="detection" />
+                <span>Detect (bbox)</span>
+              </label>
+            </div>
+            <p class="mode-hint" id="modeHint">
+              Hỏi đáp: chỉ trả lời văn bản. Detect: có thể chỉ gõ tên đối tượng (vd: dép, xe máy); hệ thống tự
+              thêm hướng dẫn cho model, rồi vẽ bbox và trả JSON.
+            </p>
+          </fieldset>
+          <textarea
+            id="promptInput"
+            rows="3"
+            placeholder="Nhập câu hỏi hoặc mô tả đối tượng cần tìm (theo chế độ đã chọn)"
+            required
+          ></textarea>
+          <div class="form-actions">
+            <span id="statusText">Sẵn sàng</span>
+            <button id="sendBtn" type="submit">Gửi</button>
+          </div>
+        </form>
+      </section>
+    </main>
+
+    <template id="messageTemplate">
+      <article class="msg-card">
+        <p class="prompt"></p>
+        <p class="answer"></p>
+        <p class="latency"></p>
+        <div class="result-block">
+          <h4>Ảnh kết quả (bbox)</h4>
+          <img class="result-image" alt="Kết quả bbox" />
+        </div>
+        <div class="json-block">
+          <h4>Tọa độ bbox JSON</h4>
+          <pre></pre>
+        </div>
+      </article>
+    </template>
+
+    <script src="/static/js/app.js"></script>
+  </body>
+</html>
