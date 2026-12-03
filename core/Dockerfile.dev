@@ -1,0 +1,12 @@
+# Dev/test image for aibox-core: Debian 12 (bookworm = the box's distro, g++ 12) + the build deps, plus Python with
+# the runner's deps so the Python oracle (runner/aibox_runner) and runner/tools/fake_engine.py run in the same
+# container (replay comparison, EngineManager test).
+#   docker build -t aibox-core-dev -f Dockerfile.dev .
+#   docker run --rm -v $PWD/..:/src -w /src/core aibox-core-dev bash -lc \
+#     'cmake -S . -B build && cmake --build build -j && ctest --test-dir build --output-on-failure'
+FROM python:3.11-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        cmake g++ make pkg-config libcurl4-openssl-dev libturbojpeg0-dev fonts-dejavu-core \
+        libstb-dev doctest-dev ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir numpy pillow httpx

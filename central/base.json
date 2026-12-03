@@ -1,0 +1,298 @@
+{
+  "models": [
+    {
+      "id": "coco6_det",
+      "type": "yolo_det",
+      "stage": "frame",
+      "files": {
+        "1": "yolo11n_coco6dfl_640x384_b1_int8.rknn"
+      },
+      "input": {
+        "width": 640,
+        "height": 384,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo11_dfl_int8"
+      },
+      "classes": [
+        "person",
+        "bicycle",
+        "car",
+        "motorbike",
+        "bus",
+        "truck"
+      ],
+      "provides": [
+        "detect:person"
+      ],
+      "fps_max": 10,
+      "cost_ms": 10.6
+    },
+    {
+      "id": "head_det",
+      "type": "yolo_det",
+      "stage": "frame",
+      "files": {
+        "1": "yolo11n_headdfl_320x320_b1_int8.rknn"
+      },
+      "input": {
+        "width": 320,
+        "height": 320,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo11_dfl_int8"
+      },
+      "classes": [
+        "head",
+        "head"
+      ],
+      "class_quality": [
+        "bad",
+        "good"
+      ],
+      "provides": [
+        "detect:head"
+      ],
+      "fps_max": 20,
+      "cost_ms": 5.2
+    },
+    {
+      "id": "vehicle_det",
+      "type": "yolo_det",
+      "stage": "frame",
+      "files": {
+        "1": "veh4c_512x288_b1_int8.rknn"
+      },
+      "input": {
+        "width": 512,
+        "height": 288,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo11_dfl_int8"
+      },
+      "classes": [
+        "car",
+        "motorbike",
+        "bus",
+        "truck"
+      ],
+      "provides": [
+        "detect:car",
+        "detect:motorbike",
+        "detect:bus",
+        "detect:truck"
+      ],
+      "fps_max": 20,
+      "cost_ms": 6.9
+    },
+    {
+      "id": "face_det",
+      "type": "face_det",
+      "stage": "crop",
+      "crop_of": [
+        "person",
+        "head"
+      ],
+      "files": {
+        "1": "p26_320_b1_int8.rknn"
+      },
+      "input": {
+        "width": 320,
+        "height": 320,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo26_pose"
+      },
+      "provides": [
+        "face:detect"
+      ],
+      "crop_rate": 1,
+      "cost_ms": 5.7
+    },
+    {
+      "id": "face_emb",
+      "type": "embedding",
+      "stage": "crop",
+      "after": "face_det",
+      "files": {
+        "1": "arcface_w600k_r50_b1_fp16.rknn"
+      },
+      "input": {
+        "width": 112,
+        "height": 112,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "mean": 127.5,
+        "std": 127.5
+      },
+      "output": {
+        "dim": 512
+      },
+      "provides": [
+        "face:embed"
+      ],
+      "crop_rate": 1,
+      "cost_ms": 21.0
+    },
+    {
+      "id": "plate_det",
+      "type": "plate_kpt",
+      "stage": "crop",
+      "crop_of": [
+        "car",
+        "motorbike"
+      ],
+      "files": {
+        "1": "kpt_plate_320_b1_int8.rknn"
+      },
+      "input": {
+        "width": 320,
+        "height": 320,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo11_pose_kpt4"
+      },
+      "classes": [
+        "plate"
+      ],
+      "provides": [
+        "plate:detect"
+      ],
+      "crop_rate": 4,
+      "cost_ms": 6.0
+    },
+    {
+      "id": "plate_ocr",
+      "type": "plate_ocr",
+      "stage": "crop",
+      "after": "plate_det",
+      "files": {
+        "1": "digit_yl11s_320_b1_int8.rknn"
+      },
+      "input": {
+        "width": 320,
+        "height": 320,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo11_dfl_int8"
+      },
+      "provides": [
+        "plate:read"
+      ],
+      "crop_rate": 2,
+      "cost_ms": 9.2
+    },
+    {
+      "id": "vehicle_attr",
+      "type": "vehicle_attr",
+      "stage": "crop",
+      "crop_of": [
+        "car",
+        "bus",
+        "truck"
+      ],
+      "files": {
+        "1": "attr_b0_240_b1_fp16.rknn"
+      },
+      "input": {
+        "width": 240,
+        "height": 240,
+        "layout": "NHWC",
+        "dtype": "uint8"
+      },
+      "provides": [
+        "vehicle:attr"
+      ],
+      "crop_rate": 0.75,
+      "cost_ms": 49.6
+    },
+    {
+      "id": "helmet_det",
+      "type": "crop_det",
+      "stage": "crop",
+      "crop_of": [
+        "motorbike"
+      ],
+      "after": "bike_filter",
+      "files": {
+        "1": "helmet_y26n_320_b1_int8.rknn"
+      },
+      "input": {
+        "width": 320,
+        "height": 320,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo26_det"
+      },
+      "classes": [
+        "helmet",
+        "no_helmet",
+        "unk"
+      ],
+      "provides": [
+        "helmet:detect"
+      ],
+      "crop_rate": 4,
+      "cost_ms": 5.8
+    },
+    {
+      "id": "fire_smoke",
+      "type": "yolo_det",
+      "stage": "frame",
+      "fps_max": 15,
+      "files": {
+        "1": "yolo11s_fsdfl_640x384_b1_int8.rknn"
+      },
+      "input": {
+        "width": 640,
+        "height": 384,
+        "layout": "NHWC",
+        "dtype": "uint8",
+        "letterbox": true
+      },
+      "output": {
+        "format": "yolo11_dfl_int8"
+      },
+      "classes": [
+        "fire",
+        "smoke"
+      ],
+      "provides": [
+        "detect:fire",
+        "detect:smoke"
+      ],
+      "cost_ms": 19.0
+    }
+  ],
+  "settings": {
+    "events": {
+      "save_image": true
+    },
+    "snapshot": {
+      "jpeg_quality": 85
+    }
+  },
+  "employees": [],
+  "plates": []
+}

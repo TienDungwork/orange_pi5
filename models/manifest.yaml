@@ -1,0 +1,198 @@
+# ATIN AI Box — model manifest (ARCHITECTURE.md §2).
+# Copied to MODELS_DIR (/var/lib/aibox/models) on the box; files are relative to that directory.
+# A model is available when every file in `files` exists AND the engine loaded it (runner reports via /runtime/status).
+# New model = drop the .rknn file(s) next to this manifest + declare it here; no code change.
+# Orange Pi 5 (RK3588) build: RKNN graphs (models/build-rknn), batch 1 only (RKNN batch>1 gives 0-5 % more throughput
+# and cannot be pinned to one core), 2 contexts per NPU core (--npu-threads 6), inputs raw RGB bytes NHWC (mean/std
+# baked into the graph). cost_ms = core-ms per frame / crop on ONE of the 3 cores (bench 2026-11-23, 2 contexts per
+# core); the box capacity is NPU_CAPACITY_MS_PER_S 2700 (3 cores x 900).
+#
+# Routing (2026-10-23, docs/ARCHITECTURE.md §2.1): one model per pipeline, one engine for the box.
+#   face functions     head_det -> face_det -> face_emb        fps_max 20
+#   vehicle / plates   vehicle_det -> plate_det -> plate_ocr   fps_max 20
+#   person functions   coco6_det, person class only            fps_max 15
+#   fire / smoke       fire_smoke                              fps_max 15
+# fps_max (frame-stage detectors) = the most frames per second the model runs on one camera. The camera decodes at the
+# highest rate any of its models needs; every model then runs on its own share of those frames (engine model_fps).
+# Only `provides` routes: a detector whose `classes` has more names than its detect:<class> provides (coco6) outputs and
+# tracks only the provided classes.
+# cost_ms = NPU ms per frame (frame stage) or per crop (crop stage), measured on pi6 in the engine itself (8 cameras of
+# one model, NPU busy / processed frames; batches, output reads and the second NPU thread included).
+# crop_rate = crops per second per camera for the NPU budget (crop models run per track, event-driven, not per frame).
+# NPU memory (pi6, 1 GiB AIPU pool, 2 job slots per graph): all 8 models load together only without fire_smoke b1 and
+# face_emb b8 (ArcFace INT16 is ~84 MB per batch file); headroom after that is one more ~3.5 MB graph (2026-10-23).
+models:
+  - id: coco6_det                       # person functions (yolo11n COCO graph with 6 classes; only person is used)
+    type: yolo_det                      # engine decoder: yolo_det | face_det | embedding | ocr_ctc | classify
+    stage: frame                        # frame: every frame (camera fps) | crop: on track crops | lowfps: full frame, low rate
+    # all-INT8 graph cut before the DFL decode (v0.6.1): DFL softmax was 28 % of the NPU time in FP16; the engine
+    # decodes it on the CPU for anchors above conf. b2/b4 share the b8 calibration statistics.
+    files: {1: yolo11n_coco6dfl_640x384_b1_int8.rknn}   # batch -> file
+    input: {width: 640, height: 384, layout: NHWC, dtype: uint8, letterbox: true}   # RGB bytes, centred black letterbox
+    output: {format: yolo11_dfl_int8}   # box [B, 64, 5040] int8 DFL logits (side*16+bin, l t r b) + cls [B, 6, 5040] uint8 sigmoid
+    classes: [person, bicycle, car, motorbike, bus, truck]   # output channel order (COCO ids 0,1,2,3,5,7)
+    provides: [detect:person]           # vehicles come from vehicle_det: the other 5 channels are never decoded / tracked
+    fps_max: 10                         # pi5: 10 (pi6 15): 4 person cameras at 640x384 = 424 core-ms/s
+    cost_ms: 10.6   # pi5 core-ms, 2 contexts/core (rkbench 2026-11-23); 640x384 kept: 448/512 lose ~30 % of people in crowds
+  - id: head_det                        # head detector "badgood" (ATIN own model, YOLO11n, 2 classes, 320x320 letterbox since 2026-11-21): face sites
+    type: yolo_det                      # the face pipeline's detector ("detect:head|detect:person": coco6 person boxes
+    stage: frame                        # only on a box without head_det); only "good" heads go on to face_det -> face_emb
+    # same graph cut as coco6_det (all INT8, DFL decoded on the CPU); exported at 640x384 (pi5: 320x320) so far heads
+    # keep their pixels on 16:9 cameras. Build: models/build/head_det/ (191: pi-cix/build-headdet).
+    files: {1: yolo11n_headdfl_320x320_b1_int8.rknn}
+    input: {width: 320, height: 320, layout: NHWC, dtype: uint8, letterbox: true}
+    output: {format: yolo11_dfl_int8}   # box [B, 64, 5040] int8 DFL logits + cls [B, 2, 5040] uint8 sigmoid
+    classes: [head, head]               # both channels are one tracked class "head" (a turning head keeps its track)
+    class_quality: [bad, good]          # model order 0 bad, 1 good: the box's "good" flag; face crops only on good
+    provides: [detect:head]
+    fps_max: 20
+    cost_ms: 5.2    # pi5 core-ms (rkbench 2026-11-23)
+  - id: vehicle_det                     # pi5 vehicle parity (2026-11-24): vehicle-deepstream server_aioc's vehicle_n_best
+    type: yolo_det                      # (YOLO11n, 4 classes bus / car / motobike / truck, trained multiscale 320-960,
+    stage: frame                        # val mAP50 0.974, 50-95 0.847), exported with the coco6 graph cut (all INT8, DFL
+    # decoded on the CPU, C3k2 static Split), output channels reordered to car, motorbike, bus, truck
+    # (models/build/parity/export_parity.py). They run it at 640x640 letterbox = 640x360 content, every 2nd frame.
+    # pi5 (user, 2026-11-24): vehicle cameras run the detector on every frame (20 fps, no dropped frames); 8 x 2K x 20
+    # at 640x384 (10.8 core-ms) does not fit the NPU next to 4 people cameras and the crop models. Live bench (8 x 2K
+    # @20 + 4 people @10, all functions): 544x320 1-53 frames / min dropped, 10-25 % plate crops dropped, NPU 75-87 %;
+    # 512x288 0-1 frames / min, < 2 % plate crops, NPU 50-80 % -> 512x288.
+    # INT8 recall vs FP32 640x384 (374 frames): 544x320 0.885 (< 64 px 0.71, >= 128 px 0.93), 8.1 core-ms;
+    # 512x288 0.83 / 6.9; 480x288 0.84 / 6.7; 576x320 0.86 / 8.4; 640x384 0.977 / 10.8; 416x256 0.77 / 5.4.
+    # INT8 vs FP32 640x384 on 374 held-out frames (124 old eval + 250 2K ve2-ve11): recall 0.977, precision 0.972
+    # (class-aware), boxes < 64 px 0.95. 416x256 is half the cost but recall 0.77 (FP32 0.78: input size, not INT8).
+    # Previous (2 classes): files {1: yolo11s_veh2c_416x256_b1_int8.rknn}, input 416x256, classes [car, motorbike].
+    files: {1: veh4c_512x288_b1_int8.rknn}
+    input: {width: 512, height: 288, layout: NHWC, dtype: uint8, letterbox: true}   # RGB bytes, centred black letterbox
+    output: {format: yolo11_dfl_int8}   # box [B, 64, 3024] int8 DFL logits + cls [B, 4, 3024] uint8 sigmoid; strides 8/16/32
+    classes: [car, motorbike, bus, truck]
+    provides: [detect:car, detect:motorbike, detect:bus, detect:truck]
+    fps_max: 20
+    cost_ms: 6.9    # pi5 core-ms (rkbench 2026-11-24, 3 contexts per core); 544x320: 8.1, 640x384: 10.8
+  - id: face_det                        # YOLO26n-pose face (5 keypoints, ATIN-trained face_kpt320) on head / person track crops
+    type: face_det
+    stage: crop
+    crop_of: [person, head]             # runs on track crops of these classes (person: coco6; head: head detector, good heads only)
+    # one2one (NMS-free) head cut before every decode step, all INT8, calibrated on 224 real head crops (2026-10-23).
+    # vs yolov8n-face INT8 on 449 event head crops: no face 20 (was 56), same recognition (rank-1 99.0 %),
+    # INT8 keypoint error vs FP32 0.50 px (was 1.04). Build: models/build/face_det/pose26/ (191: trungtuyen/facepose).
+    files: {1: p26_320_b1_int8.rknn}
+    input: {width: 320, height: 320, layout: NHWC, dtype: uint8, letterbox: true}   # RGB bytes, centred black letterbox
+    output: {format: yolo26_pose}       # box [B,4,2100] int8 l,t,r,b in strides + score [B,1,2100] uint8 sigmoid + kps [B,10,2100] int8 raw x,y
+    provides: [face:detect]
+    crop_rate: 1                        # head pipeline: one best crop per good head track per second (~1 track / camera)
+    cost_ms: 5.7    # pi5 core-ms (rkbench 2026-11-23)
+  # previous face_det (revert: swap this block back in, aibox-core restart; the .cix files stay in the models dir):
+  # - id: face_det                        # yolov8n-face (5 keypoints) on person track crops
+  #   type: face_det
+  #   stage: crop
+  #   crop_of: [person, head]             # runs on track crops of these classes (person: coco6; head: head detector, good heads only)
+  #   # graph cut before the box decode (v0.6.4), all INT8, every batch on the b8 calibration: box IoU vs FP32 0.70 -> 0.96,
+  #   # keypoint error 1.6 -> 1.0 px, ~40 % less NPU time
+  #   files: {1: yolov8n_face_dflraw_320_b1_int8.cix, 2: yolov8n_face_dflraw_320_b2_int8.cix, 4: yolov8n_face_dflraw_320_b4_int8.cix, 8: yolov8n_face_dflraw_320_b8_int8.cix}
+  #   input: {width: 320, height: 320, layout: NHWC, dtype: uint8, letterbox: true}   # RGB bytes, centred black letterbox
+  #   output: {format: yolov8_face_dfl}   # box [B,64,2100] int8 DFL logits + score [B,1,2100] uint8 sigmoid + kps [B,15,2100] int8 raw (x,y,vis); no NMS in graph
+  #   provides: [face:detect]
+  #   crop_rate: 1                        # head pipeline: one best crop per good head track per second (~1 track / camera)
+  #   cost_ms: 0.95                       # pi6 engine 2026-10-23, face chain: crop NPU 22.8 ms/s for 2.8 det + 2.8 emb /s (1.35 x npubench)
+  - id: face_emb                        # ArcFace w600k_r50 (insightface buffalo_l), INT16
+    type: embedding
+    stage: crop
+    after: face_det                     # input = face crop from face_det, aligned to the ArcFace 5-point template
+    files: {1: arcface_w600k_r50_b1_fp16.rknn}   # RK3588: INT8 cosine vs FP32 0.954, FP16 1.000
+    input: {width: 112, height: 112, layout: NHWC, dtype: uint8, mean: 127.5, std: 127.5}   # RGB bytes; (x-127.5)/127.5 in the graph
+    output: {dim: 512}                  # int16 x output scale; L2-normalise, compare by cosine
+    provides: [face:embed]
+    crop_rate: 1                        # one per face found by face_det
+    cost_ms: 21.0   # pi5 FP16 b1
+  - id: plate_det                       # license plates on vehicle crops; id kept (core routing, cost, plate_ocr `after`)
+    # pi5 (2026-11-23): type plate_kpt = the pi5 ALPR's keypoint plate locator (yolo11n-pose 320, the ALPR graph kpt_plate_320_i8
+    # renamed): the plate's 4 corners on the vehicle crop -> perspective-warped straight -> plate_ocr. Same plate gate /
+    # queue / crop_only / plate_interval as plate_det, same attrs (+ "quad"). Engine plate.hpp (plate_kpt_locate):
+    # conf >= 0.5, plate centre in the vehicle crop's x 0.15-0.85 / y 0.35-1.0, warp when all 4 corners are visible >= 0.5.
+    # RK3588: 5.6 core-ms per crop vs 10.3 for plate_det 512 (type plate_det, still supported: files {1: plate_512_b1_int8
+    # .rknn}, input 512x512, output yolo11_dfl_p34, cost_ms 10.5).
+    type: plate_kpt
+    stage: crop
+    crop_of: [car, motorbike]
+    files: {1: kpt_plate_320_b1_int8.rknn}
+    input: {width: 320, height: 320, layout: NHWC, dtype: uint8, letterbox: true}   # vehicle crop +5 %, letterbox pad 114
+    # 9 outputs, NCHW int8: per stride 8/16/32 box [1,64,h,w] (unused) + conf [1,1,h,w] sigmoid + kpt [1,12,h,w]
+    # (TL TR BR BL x (x, y, vis) raw: x = (raw*2 + gx) * stride, vis = sigmoid)
+    output: {format: yolo11_pose_kpt4}
+    classes: [plate]
+    provides: [plate:detect]
+    crop_rate: 4                        # estimate until the camera is measured (aibox-core npu_history, 24 h): pi6 14 traffic cams 2026-10-29 p95 2.8/s/cam (a very busy road, whole frame: up to 27)
+    cost_ms: 6.0    # pi5 b1, 2 contexts per core: 5.6 core-ms (plate_kpt_check, 2026-11-23, live engine also running)
+  - id: plate_ocr                       # one box per character (0-9 A-Z), assembled into the plate text in the engine
+    type: plate_ocr
+    stage: crop
+    after: plate_det                    # input = the plate warped straight by plate_det (type plate_kpt; plate_det type: cut out, no padding)
+    # pi5 vehicle parity (2026-11-24): server_aioc's digit_e201_yl11s (YOLO11s 320, 36 classes, val mAP50 0.994).
+    # 52 hand-read plates (traffic_4min, 2K), whole pipeline at model level (models/build/parity/plate_ocr_ab.py):
+    # their ROI + kpt + digit_yl11s INT8 38/52 exact, 92 % chars (FP32 39/52, 91 %; FP16 37/52, 90 %) vs the previous
+    # ROI + kpt + digit_256 INT8 31/52, 83 %. INT8 calibrated on 400 sharp plates (all plates incl. blurred: 37/52).
+    # Previous: files {1: digit_256_b1_int8.rknn}, input 256, yolo11_dfl_p34.
+    files: {1: digit_yl11s_320_b1_int8.rknn}
+    input: {width: 320, height: 320, layout: NHWC, dtype: uint8, letterbox: true}   # letterbox pad 114
+    output: {format: yolo11_dfl_int8}   # box [B,64,2100] int8 + cls [B,36,2100] uint8; strides 8/16/32
+    provides: [plate:read]
+    crop_rate: 2                        # only crops where plate_det found a plate: pi6 14 traffic cams 2026-10-29 p95 1.35/s/cam
+    cost_ms: 9.2    # pi5 INT8 core-ms (rkbench 2026-11-24; FP16 22.2)
+  - id: vehicle_attr                    # brand / color / seats: vehicle-deepstream server_aioc's attr_b0 (pi5 vehicle parity,
+    type: vehicle_attr                  # 2026-11-24): brand_b0 / color_b0 / seat_b0 (EfficientNet-B0 240, ImageNet norm),
+    stage: crop                         # merged into one graph of 3 heads as their export_attr_onnx.py (one load, one NPU
+    # call per vehicle). FP16: INT8 agrees with FP32 on only 44 / 78 / 84 % of 1896 car crops (FP16 98.5 / 99.2 / 99.2 %).
+    # Previous: car_attr_240_b1_fp16.rknn (the pi5 ALPR's EfficientNet-B1, 30 brands, 25.2 core-ms).
+    crop_of: [car, bus, truck]          # their attributes run on bus / car / truck (motorbikes: no brand / color, seats 2)
+    # once per track (engine attr_gate.hpp): its closest view - the best box >= 96 px, sent once it is >= 224 px
+    # or the car got no closer for 0.3 s (at the latest 1.5 s after the first one) - one retry if conf < 0.6
+    # on a >= 1.3x larger box; tracks that end without one send their best box >= 64 px. Input: box +5 %, stretched
+    # to 240x240 RGB (no letterbox), pixel/255; the ImageNet mean/std normalisation is inside the graph.
+    files: {1: attr_b0_240_b1_fp16.rknn}
+    input: {width: 240, height: 240, layout: NHWC, dtype: uint8}     # raw RGB bytes, stretched (no letterbox)
+    # outputs brand [1,32] / color [1,7] / seat [1,6] raw logits -> softmax, argmax (attr conf = min of the 3); the
+    # core drops a field below 0.85 (their classifier-threshold)
+    #   brand: Audi BMW Bentley Ferrari Ford Honda Hyundai Infiniti Isuzu KIA LAND-ROVER Lamborghini Lexus MG Maybach
+    #          Mazda Mercedes "Mini Cooper" Mitsubishi Nissan Peugeot Porsche Rolls-Royce SRM Subaru Suzuki Thaco
+    #          Toyota VinFast Volkswagen Volvo chevrolet
+    #   color: blue dark golden green light red yellow     seat: 16_seat 29_seat 40_seat 5_seat 7_seat 9_seat
+    provides: [vehicle:attr]
+    crop_rate: 0.75                     # once per vehicle track (attr_gate): ~0.75 crops/s/camera on a busy road
+    cost_ms: 49.6   # pi5 FP16 core-ms (rkbench 2026-11-24; INT8 22.9 but wrong)
+  # bike_filter: NOT installed on pi5 (2026-11-24): FP16 B0 costs ~214 core-ms/s at 8 x 2K @20 and passes only ~50 %
+  # of the motorbikes near the camera on our cameras; the core samples unfiltered (rider overlap checks). To use it,
+  # uncomment (engine chains bike_filter -> helmet_det by `after`).
+  # - id: bike_filter                     # server_aioc bad_good_bike_b0 (EfficientNet-B0 240 stretched): a helmet sample goes
+  #   type: classify                      # on to helmet_det only when the bike box shows one bike alone ("good" >= 0.8,
+  #   stage: crop                         # engine --bike-min-conf). Optional for no_helmet / overload (core
+  #   crop_of: [motorbike]                # optional_requires bike:filter): remove this entry to sample without it.
+  #   # FP16: INT8 agrees with FP32 on 72.7 % of 1456 motorbike crops (FP16 98.4 %). On 2K ve2-ve11 frames it passes
+  #   # ~50 % of the motorbikes near the camera (the rest "unk" / "bad"), see vd-notes/plan_pi5_vehicle_parity.md.
+  #   files: {1: bike_b0_240_b1_fp16.rknn}
+  #   input: {width: 240, height: 240, layout: NHWC, dtype: uint8}     # raw RGB bytes, stretched (no letterbox)
+  #   classes: [bad, good, unk]
+  #   provides: [bike:filter]
+  #   crop_rate: 4                        # helmet samples (engine helmet_gate.hpp): <= 20 per motorbike, 0.1 s apart
+  #   cost_ms: 17.4   # pi5 FP16 core-ms (rkbench 2026-11-24)
+  - id: helmet_det                      # server_aioc helmet_yolo26n_imgsz320 (YOLO26n, 3 classes, val mAP50 0.951) on the
+    type: crop_det                      # top 50 % of a sampled motorbike box (2K frame), 320 letterboxed: head boxes
+    stage: crop                         # helmet / no_helmet / unk -> attr kind "helmet" (core: rider count, no helmet)
+    crop_of: [motorbike]
+    after: bike_filter                  # fed by the bike filter; without it (not loaded) the engine samples straight here
+    files: {1: helmet_y26n_320_b1_int8.rknn}
+    input: {width: 320, height: 320, layout: NHWC, dtype: uint8, letterbox: true}   # letterbox pad 114
+    output: {format: yolo26_det}        # box [B,4,2100] int8 l t r b in strides + cls [B,3,2100] uint8 sigmoid; NMS 0.7
+    classes: [helmet, no_helmet, unk]
+    provides: [helmet:detect]
+    crop_rate: 4
+    cost_ms: 5.8    # pi5 INT8 core-ms (rkbench 2026-11-24)
+  - id: fire_smoke                      # YOLO11s fire/smoke (ATIN Novaland model, 2025-12-08), INT8, v0.7.7
+    type: yolo_det
+    stage: frame                        # 2026-10-23: a frame-stage pipeline of its own at up to 15 fps (was lowfps 2 fps)
+    fps_max: 15
+    files: {1: yolo11s_fsdfl_640x384_b1_int8.rknn}
+    input: {width: 640, height: 384, layout: NHWC, dtype: uint8, letterbox: true}   # RGB bytes, centred black letterbox
+    output: {format: yolo11_dfl_int8}   # box [B,64,5040] int8 DFL logits + cls [B,2,5040] uint8 sigmoid (as coco6_det)
+    classes: [fire, smoke]
+    provides: [detect:fire, detect:smoke]
+    cost_ms: 19.0   # pi5 core-ms (rkbench 2026-11-23)

@@ -1,0 +1,12 @@
+# Verification image (Ubuntu 24.04, gcc 13 + clang 18): build, sanitizers, valgrind, clang-tidy, libFuzzer, and the
+# Python oracle for the replay. Used by tools/verify.sh on an aarch64 box (pi6) or any Linux host:
+#   docker build -t aibox-core-ci -f core/Dockerfile.ci core && docker run --rm -v $PWD:/w aibox-core-ci bash /w/core/tools/verify.sh
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        cmake g++ make libcurl4-openssl-dev libturbojpeg0-dev fonts-dejavu-core \
+        clang clang-tidy valgrind time gdb python3 python3-numpy python3-pil python3-httpx ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+# MQTT bus: libmosquitto + a throwaway broker for the bus test (separate layer: the toolchain layer stays cached)
+RUN apt-get update && apt-get install -y --no-install-recommends libmosquitto-dev mosquitto \
+    && rm -rf /var/lib/apt/lists/*

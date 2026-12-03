@@ -3,9 +3,12 @@ sdk/
 
 # Python / venv
 **/__pycache__/
+__pycache__/
 **/*.py[cod]
+*.pyc
 **/.venv/
 **/venv/
+.venv/
 VLM/vllm-qaic-aot/
 VLM/vllm-qaic-env/
 VLM/QWEN3B/.venv/
@@ -16,6 +19,11 @@ VLM/hf-cache/
 VLM/qeff-cache/
 VLM/vllm-config/
 **/.cache/
+models/*.cix
+models/*.rknn
+*.pt
+*.pt.pt
+*.whl
 
 # Runtime data
 VLM/logs/
@@ -24,6 +32,19 @@ VLM/QWEN3B/outputs/
 VLM/*.log
 VLM/dbg.log
 VLM/time-passes.log
+*.log
+.env
+*.env
+var/
+storage/
+dist/
+engine/build*/
+core/build*/
+sample_mqtt/data/
+sample_mqtt/resources/logs/
+sample_mqtt/resources/ds/
+sample_mqtt/__pycache__/
+sample_mqtt/.git.bak/
 
 # OS / editor
 .DS_Store

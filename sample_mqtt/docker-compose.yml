@@ -1,0 +1,29 @@
+services:
+  smartface-ds:
+    image: manhduy0302/jetson_deepstream:latest
+    container_name: vehp
+    working_dir: /project
+    entrypoint: ["python3", "-u", "main.py"]
+    restart: always
+    network_mode: host
+    runtime: nvidia
+    privileged: true
+    volumes:
+      - ./:/project
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: [ "0" ]
+              capabilities: [ gpu ]
+    environment:
+      - TZ=Asia/Ho_Chi_Minh
+      - NVIDIA_VISIBLE_DEVICES=0
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility,video,graphics
+      - DS_DISABLE_VEHICLE_EVENTS=0
+      - DS_RTSP_HOST=192.168.1.250
+      # Ops toggles. 0 = production default.
+      - DS_ENABLE_TIMING_PROBE=${DS_ENABLE_TIMING_PROBE:-0}
+      - DS_LOG_ZONE_FLOW=${DS_LOG_ZONE_FLOW:-0}
+      - DS_EVENT_QUEUE_STRICT=${DS_EVENT_QUEUE_STRICT:-0}
